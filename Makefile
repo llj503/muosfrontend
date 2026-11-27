@@ -49,7 +49,9 @@ DEPENDENCIES = plutosvg common lvgl module terminal video
 
 # mugl forwards 32-bit ARM OpenGL calls to the native AArch64 display. It has
 # no role on the native x86_64 virtual device and requires both ARM toolchains.
-ifeq ($(DEVICE),X86_64)
+# Set MUGL=0 to skip it on aarch64 targets whose userland has no 32-bit support.
+MUGL ?= 1
+ifeq ($(or $(filter 0,$(MUGL)),$(filter X86_64,$(DEVICE))),1)
     MUGL_DEP =
 else
     MUGL_DEP = dep-mugl
