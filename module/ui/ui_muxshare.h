@@ -326,7 +326,18 @@
     DARKOS(batt_threshold, "battthreshold")                                                                            \
     DARKOS(joy_led, "joyled")                                                                                          \
     DARKOS(joy_led_mode, "joyledmode")                                                                                 \
-    DARKOS(joy_led_bri, "joyledbri")
+    DARKOS(joy_led_bri, "joyledbri")                                                                                   \
+    DARKOS(zram, "zram")                                                                                               \
+    DARKOS(zram_size, "zramsize")                                                                                      \
+    DARKOS(zram_algo, "zramalgo")                                                                                      \
+    DARKOS(bp, "batteryplus")                                                                                          \
+    DARKOS(bp_mode, "batterymode")                                                                                     \
+    DARKOS(bp_clear, "batteryclear")                                                                                   \
+    DARKOS(sd_mode, "sdcard")                                                                                          \
+    DARKOS(loader_emmc, "emmcldr")                                                                                     \
+    DARKOS(loader_tf, "tfldr")                                                                                         \
+    DARKOS(loader_action, "ldraction")                                                                                 \
+    DARKOS(joy_cal, "joycal")
 
 #define FONT_ELEMENTS                                                                                                  \
     FONT(type, "type")                                                                                                 \

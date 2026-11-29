@@ -23,6 +23,9 @@ DARKOS_ELEMENTS
 #define PANEL_PARAM   "/sys/module/rockchipdrm/parameters/bcs_"
 #define BAT_LED_RED   "/sys/class/leds/red/battery_threshold"
 #define BAT_LED_GREEN "/sys/class/leds/green/battery_threshold"
+#define ZRAM_CONF     "/etc/zram.conf"
+#define BP_CONF       "/etc/batteryplus/batteryplus.conf"
+#define BP_DATA       "/home/ark/.config/batteryplus"
 
 #define DARKOS_LED_MODES                                                                                               \
     "Joystick", "Scrolling", "Breathing", "Breathing_Red", "Breathing_Green", "Breathing_Blue",                        \
@@ -56,6 +59,20 @@ static char *power_led_options[3];
 static char *led_bri_options[3];
 static char *led_mode_options[18];
 static char *led_mcu_mode_options[13];
+static char *zram_size_options[5];
+static char *zram_algo_options[4];
+static char *bp_mode_options[2];
+static char *bp_clear_options[2];
+static char *sd_mode_options[2];
+static char *loader_emmc_options[1];
+static char *loader_tf_options[1];
+static char *loader_action_options[4];
+static char *joy_cal_options[2];
+static char loader_emmc_text[64];
+static char loader_tf_text[64];
+static int loader_restore_ready;
+static const long long zram_size_values[5] = {134217728LL, 268435456LL, 536870912LL, 1073741824LL, 2147483648LL};
+static const char *zram_algo_values[4] = {"lzo", "lzo-rle", "lz4", "zstd"};
 static char **led_mode_active;
 static int led_mode_active_count;
 static int led_mcu_type;
@@ -121,6 +138,74 @@ static void cfg_value_str(const char *path, const char *key, char *out, const si
     }
 
     fclose(fp);
+}
+
+static long long cfg_value_ll(const char *path, const char *key, const long long fallback) {
+    long long value = fallback;
+
+    FILE *fp = fopen(path, "r");
+    if (!fp) return value;
+
+    const size_t key_len = strlen(key);
+    char line[128];
+    while (fgets(line, sizeof(line), fp)) {
+        if (strncmp(line, key, key_len) != 0 || line[key_len] != '=') continue;
+        value = strtoll(line + key_len + 1, NULL, 10);
+    }
+
+    fclose(fp);
+    return value;
+}
+
+static int bp_service_enabled(void) {
+    const char *const argv[] = {"systemctl", "is-enabled", "batteryplus.service", NULL};
+    char *out = get_execute_result_argv(argv, -1);
+    if (!out) return 0;
+
+    net_trim(out);
+    const int enabled = strcmp(out, "enabled") == 0;
+    free(out);
+    return enabled;
+}
+
+static void read_loader_version(const char *kind, char *out, const size_t out_size) {
+    snprintf(out, out_size, "N/A");
+
+    char command[160];
+    snprintf(command, sizeof(command),
+             "d=$(/usr/local/bin/loader-targets 2>/dev/null | awk '$1==\"%s\"{print $2}'); "
+             "[ -n \"$d\" ] && /usr/local/bin/loader-version \"$d\"",
+             kind);
+    const char *const argv[] = {"/bin/sh", "-c", command, NULL};
+    char *result = get_execute_result_argv(argv, -1);
+    if (!result) return;
+
+    net_trim(result);
+    if (*result) snprintf(out, out_size, "%s", result);
+    free(result);
+}
+
+static int sd2_card_present(void) {
+    const char *const argv[] = {
+        "/bin/sh", "-c",
+        "root=$(findmnt -no SOURCE / 2>/dev/null); root=${root#/dev/}; root=${root%%p[0-9]*}; "
+        "for d in /sys/block/mmcblk*; do [ -e \"$d\" ] || continue; "
+        "n=${d##*/}; [ \"$n\" = \"$root\" ] && continue; case \"$n\" in *boot*) continue ;; esac; "
+        "[ \"$(cat \"$d/device/type\" 2>/dev/null)\" = SD ] && echo \"$n\" && exit 0; done; exit 1",
+        NULL
+    };
+    char *result = get_execute_result_argv(argv, -1);
+    const int present = result && *result;
+    free(result);
+    return present;
+}
+
+static int loader_backup_present(void) {
+    const char *const argv[] = {"/bin/sh", "-c", "/usr/local/bin/loader-restore --list 2>/dev/null | head -n1", NULL};
+    char *result = get_execute_result_argv(argv, -1);
+    const int present = result && *result;
+    free(result);
+    return present;
 }
 
 static int read_freq_list(const char *path, long long *values, const int max) {
@@ -304,6 +389,32 @@ static void init_navigation_group(void) {
         led_mode_active_count = 18;
     }
 
+    static const char *zram_sizes[] = {"128M", "256M", "512M", "1024M", "2048M"};
+    for (int i = 0; i < 5; i++) zram_size_options[i] = (char *) zram_sizes[i];
+    for (int i = 0; i < 4; i++) zram_algo_options[i] = (char *) zram_algo_values[i];
+    bp_mode_options[0] = lang.muxdarkos.bp_mode_bp;
+    bp_mode_options[1] = lang.muxdarkos.bp_mode_drv;
+    bp_clear_options[0] = lang.generic.disabled;
+    bp_clear_options[1] = lang.muxdarkos.bp_clear_action;
+
+    sd_mode_options[0] = lang.muxdarkos.sd_main;
+    sd_mode_options[1] = lang.muxdarkos.sd_sd2;
+
+    read_loader_version("emmc", loader_emmc_text, sizeof(loader_emmc_text));
+    read_loader_version("tf", loader_tf_text, sizeof(loader_tf_text));
+    loader_emmc_options[0] = loader_emmc_text;
+    loader_tf_options[0] = loader_tf_text;
+    loader_restore_ready = loader_backup_present();
+
+    int loader_action_count = 0;
+    loader_action_options[loader_action_count++] = lang.generic.disabled;
+    loader_action_options[loader_action_count++] = lang.muxdarkos.loader_update_emmc;
+    loader_action_options[loader_action_count++] = lang.muxdarkos.loader_update_tf;
+    if (loader_restore_ready) loader_action_options[loader_action_count++] = lang.muxdarkos.loader_restore;
+
+    joy_cal_options[0] = lang.generic.disabled;
+    joy_cal_options[1] = lang.muxdarkos.joy_cal_start;
+
     cpu_freq_count = read_freq_list("/sys/devices/system/cpu/cpu0/cpufreq/scaling_available_frequencies",
                                     cpu_freqs, 32);
     gpu_freq_count = read_freq_list("/sys/class/devfreq/ff320000.gpu/available_frequencies", gpu_freqs, 32);
@@ -332,6 +443,18 @@ static void init_navigation_group(void) {
     INIT_OPTION_ITEM(-1, darkos, joy_led_mode, lang.muxdarkos.joy_led_mode, "ledmode", led_mode_active,
                      led_mode_active_count);
     INIT_OPTION_ITEM(-1, darkos, joy_led_bri, lang.muxdarkos.joy_led_bri, "ledbri", led_bri_options, 3);
+    INIT_OPTION_ITEM(-1, darkos, zram, lang.muxdarkos.zram, "zram", switch_options, 2);
+    INIT_OPTION_ITEM(-1, darkos, zram_size, lang.muxdarkos.zram_size, "zramsize", zram_size_options, 5);
+    INIT_OPTION_ITEM(-1, darkos, zram_algo, lang.muxdarkos.zram_algo, "zramalgo", zram_algo_options, 4);
+    INIT_OPTION_ITEM(-1, darkos, bp, lang.muxdarkos.bp, "batteryplus", switch_options, 2);
+    INIT_OPTION_ITEM(-1, darkos, bp_mode, lang.muxdarkos.bp_mode, "batterymode", bp_mode_options, 2);
+    INIT_OPTION_ITEM(-1, darkos, bp_clear, lang.muxdarkos.bp_clear, "batteryclear", bp_clear_options, 2);
+    INIT_OPTION_ITEM(-1, darkos, sd_mode, lang.muxdarkos.sd, "sdcard", sd_mode_options, 2);
+    INIT_OPTION_ITEM(-1, darkos, loader_emmc, lang.muxdarkos.loader_emmc, "emmcldr", loader_emmc_options, 1);
+    INIT_OPTION_ITEM(-1, darkos, loader_tf, lang.muxdarkos.loader_tf, "tfldr", loader_tf_options, 1);
+    INIT_OPTION_ITEM(-1, darkos, loader_action, lang.muxdarkos.loader_action, "ldraction", loader_action_options,
+                     loader_action_count);
+    INIT_OPTION_ITEM(-1, darkos, joy_cal, lang.muxdarkos.joy_cal, "joycal", joy_cal_options, 2);
 
     reset_ui_groups();
     add_ui_groups(ui_objects, ui_objects_value, ui_objects_glyph, ui_objects_panel, 0);
@@ -359,6 +482,22 @@ static void init_navigation_group(void) {
         HIDE_OPTION_ITEM(darkos, joy_led);
         HIDE_OPTION_ITEM(darkos, joy_led_mode);
         HIDE_OPTION_ITEM(darkos, joy_led_bri);
+    }
+    if (!file_exist(ZRAM_CONF) || !file_exist("/sys/block/zram0")) {
+        HIDE_OPTION_ITEM(darkos, zram);
+        HIDE_OPTION_ITEM(darkos, zram_size);
+        HIDE_OPTION_ITEM(darkos, zram_algo);
+    }
+    if (!file_exist(BP_CONF)) {
+        HIDE_OPTION_ITEM(darkos, bp);
+        HIDE_OPTION_ITEM(darkos, bp_mode);
+        HIDE_OPTION_ITEM(darkos, bp_clear);
+    }
+    if (!sd2_card_present()) HIDE_OPTION_ITEM(darkos, sd_mode);
+    if (!file_exist("/usr/local/bin/loader-targets") || !file_exist("/usr/local/bin/loader-version")) {
+        HIDE_OPTION_ITEM(darkos, loader_emmc);
+        HIDE_OPTION_ITEM(darkos, loader_tf);
+        HIDE_OPTION_ITEM(darkos, loader_action);
     }
 }
 
@@ -441,6 +580,48 @@ static void restore_darkos_options(void) {
     lv_dropdown_set_selected(ui_dro_joy_led_darkos, cfg_value_int(LED_CFG, "ENABLED", 0) ? 1 : 0);
     lv_dropdown_set_selected(ui_dro_joy_led_mode_darkos, mode_index);
     lv_dropdown_set_selected(ui_dro_joy_led_bri_darkos, bri_index);
+
+    lv_dropdown_set_selected(ui_dro_zram_darkos, cfg_value_int(ZRAM_CONF, "ENABLED", 0) ? 1 : 0);
+
+    const long long zram_size = cfg_value_ll(ZRAM_CONF, "SIZE", 1073741824LL);
+    int zram_size_index = 3;
+    for (int i = 0; i < 5; i++) {
+        if (zram_size_values[i] == zram_size) {
+            zram_size_index = i;
+            break;
+        }
+    }
+    lv_dropdown_set_selected(ui_dro_zram_size_darkos, zram_size_index);
+
+    char zram_algo[16];
+    cfg_value_str(ZRAM_CONF, "ALGORITHM", zram_algo, sizeof(zram_algo), "lz4");
+    int zram_algo_index = 2;
+    for (int i = 0; i < 4; i++) {
+        if (strcmp(zram_algo, zram_algo_values[i]) == 0) {
+            zram_algo_index = i;
+            break;
+        }
+    }
+    lv_dropdown_set_selected(ui_dro_zram_algo_darkos, zram_algo_index);
+
+    lv_dropdown_set_selected(ui_dro_bp_darkos, bp_service_enabled());
+
+    char bp_mode[16];
+    cfg_value_str(BP_CONF, "mode", bp_mode, sizeof(bp_mode), "voltage");
+    lv_dropdown_set_selected(ui_dro_bp_mode_darkos, strcmp(bp_mode, "pmic") == 0 ? 1 : 0);
+    lv_dropdown_set_selected(ui_dro_bp_clear_darkos, 0);
+
+    int sd_mode = 0;
+    {
+        const char *const argv[] = {"/bin/sh", "-c", "grep -qs ' /roms2 ' /proc/mounts && echo sd2", NULL};
+        char *result = get_execute_result_argv(argv, -1);
+        if (result && *result) sd_mode = 1;
+        free(result);
+    }
+    lv_dropdown_set_selected(ui_dro_sd_mode_darkos, sd_mode);
+
+    lv_dropdown_set_selected(ui_dro_loader_action_darkos, 0);
+    lv_dropdown_set_selected(ui_dro_joy_cal_darkos, 0);
 }
 
 static void init_dropdown_settings(void) {
@@ -604,6 +785,68 @@ static void save_darkos_options(void) {
         || joy_led_mode_original != (int) lv_dropdown_get_selected(ui_dro_joy_led_mode_darkos)
         || joy_led_bri_original != (int) lv_dropdown_get_selected(ui_dro_joy_led_bri_darkos)) {
         apply_joy_led();
+    }
+
+    if (zram_original != (int) lv_dropdown_get_selected(ui_dro_zram_darkos)
+        || zram_size_original != (int) lv_dropdown_get_selected(ui_dro_zram_size_darkos)
+        || zram_algo_original != (int) lv_dropdown_get_selected(ui_dro_zram_algo_darkos)) {
+        char command[256];
+        snprintf(command, sizeof(command),
+                 "printf 'ENABLED=%d\\nALGORITHM=%s\\nSIZE=%lld\\n' > " ZRAM_CONF
+                 " && systemctl restart zram-swap.service",
+                 (int) lv_dropdown_get_selected(ui_dro_zram_darkos),
+                 zram_algo_values[lv_dropdown_get_selected(ui_dro_zram_algo_darkos)],
+                 zram_size_values[lv_dropdown_get_selected(ui_dro_zram_size_darkos)]);
+        run_shell(command);
+    }
+
+    if (bp_original != (int) lv_dropdown_get_selected(ui_dro_bp_darkos)) {
+        run_shell(lv_dropdown_get_selected(ui_dro_bp_darkos) ? "systemctl enable --now batteryplus.service"
+                                                             : "systemctl disable --now batteryplus.service");
+    }
+
+    if (bp_mode_original != (int) lv_dropdown_get_selected(ui_dro_bp_mode_darkos)) {
+        char command[256];
+        snprintf(command, sizeof(command), "sed -i 's/^mode=.*/mode=%s/' " BP_CONF,
+                 lv_dropdown_get_selected(ui_dro_bp_mode_darkos) ? "pmic" : "voltage");
+        run_shell(command);
+
+        if (lv_dropdown_get_selected(ui_dro_bp_darkos)) run_shell("systemctl restart batteryplus.service");
+    }
+
+    if (lv_dropdown_get_selected(ui_dro_bp_clear_darkos) != 0) {
+        run_shell("rm -f " BP_DATA "/*");
+        if (lv_dropdown_get_selected(ui_dro_bp_darkos)) run_shell("systemctl restart batteryplus.service");
+        lv_dropdown_set_selected(ui_dro_bp_clear_darkos, 0);
+        bp_clear_original = 0;
+    }
+
+    if (sd_mode_original != (int) lv_dropdown_get_selected(ui_dro_sd_mode_darkos)) {
+        char command[256];
+        snprintf(command, sizeof(command),
+                 "systemd-run --unit=muos-sdswitch --collect /bin/bash -c 'sleep 2; "
+                 "/opt/muos/frontend/sd-switch.sh %s && systemctl restart muos-frontend'",
+                 lv_dropdown_get_selected(ui_dro_sd_mode_darkos) ? "sd2" : "sd1");
+        run_shell(command);
+    }
+
+    const int loader_action = (int) lv_dropdown_get_selected(ui_dro_loader_action_darkos);
+    if (loader_action == 1) {
+        run_shell("/usr/local/bin/loader-write 920 emmc backup");
+    } else if (loader_action == 2) {
+        run_shell("/usr/local/bin/loader-write 920 tf");
+    } else if (loader_action == 3 && loader_restore_ready) {
+        run_shell("/usr/local/bin/loader-restore");
+    }
+    if (loader_action != 0) {
+        lv_dropdown_set_selected(ui_dro_loader_action_darkos, 0);
+        loader_action_original = 0;
+    }
+
+    if (lv_dropdown_get_selected(ui_dro_joy_cal_darkos) != 0) {
+        run_shell("systemd-run --unit=muos-ogage --collect /opt/muos/frontend/joystick-cal.sh");
+        lv_dropdown_set_selected(ui_dro_joy_cal_darkos, 0);
+        joy_cal_original = 0;
     }
 
     if (danger_changed) run_tweak_script(lang.generic.saving);

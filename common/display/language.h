@@ -528,6 +528,26 @@ struct mux_lang {
         char ledm_breathing_blue[MAX_BUFFER_SIZE];
         char ledm_breathing_rainbow[MAX_BUFFER_SIZE];
         char ledm_breathing_cycle[MAX_BUFFER_SIZE];
+        char zram[MAX_BUFFER_SIZE];
+        char zram_size[MAX_BUFFER_SIZE];
+        char zram_algo[MAX_BUFFER_SIZE];
+        char bp[MAX_BUFFER_SIZE];
+        char bp_mode[MAX_BUFFER_SIZE];
+        char bp_clear[MAX_BUFFER_SIZE];
+        char bp_clear_action[MAX_BUFFER_SIZE];
+        char bp_mode_bp[MAX_BUFFER_SIZE];
+        char bp_mode_drv[MAX_BUFFER_SIZE];
+        char sd[MAX_BUFFER_SIZE];
+        char sd_main[MAX_BUFFER_SIZE];
+        char sd_sd2[MAX_BUFFER_SIZE];
+        char loader_emmc[MAX_BUFFER_SIZE];
+        char loader_tf[MAX_BUFFER_SIZE];
+        char loader_action[MAX_BUFFER_SIZE];
+        char loader_update_emmc[MAX_BUFFER_SIZE];
+        char loader_update_tf[MAX_BUFFER_SIZE];
+        char loader_restore[MAX_BUFFER_SIZE];
+        char joy_cal[MAX_BUFFER_SIZE];
+        char joy_cal_start[MAX_BUFFER_SIZE];
         char freq_default[MAX_BUFFER_SIZE];
         struct {
             char fan_mode[MAX_BUFFER_SIZE];
@@ -548,6 +568,18 @@ struct mux_lang {
             char joy_led[MAX_BUFFER_SIZE];
             char joy_led_mode[MAX_BUFFER_SIZE];
             char joy_led_bri[MAX_BUFFER_SIZE];
+            char zram[MAX_BUFFER_SIZE];
+            char zram_size[MAX_BUFFER_SIZE];
+            char zram_algo[MAX_BUFFER_SIZE];
+            char bp[MAX_BUFFER_SIZE];
+            char bp_mode[MAX_BUFFER_SIZE];
+            char bp_clear[MAX_BUFFER_SIZE];
+            char sd[MAX_BUFFER_SIZE];
+            char sd_mode[MAX_BUFFER_SIZE];
+            char loader_emmc[MAX_BUFFER_SIZE];
+            char loader_tf[MAX_BUFFER_SIZE];
+            char loader_action[MAX_BUFFER_SIZE];
+            char joy_cal[MAX_BUFFER_SIZE];
         } help;
     } muxdarkos;
 
