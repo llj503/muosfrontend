@@ -186,6 +186,41 @@ static int profile_entry_compare(const void *a, const void *b) {
     return strcasecmp(pa->name, pb->name);
 }
 
+static int wifi_radio_enabled(void) {
+    const char *const argv[] = {"nmcli", "radio", "wifi", NULL};
+    char *out = get_execute_result_argv(argv, -1);
+    if (!out) return 0;
+
+    net_trim(out);
+    const int enabled = strncmp(out, "enabled", 7) == 0;
+    free(out);
+    return enabled;
+}
+
+static void populate_wifi_toggle(void) {
+    ui_count_static++;
+
+    lv_obj_t *panel = lv_obj_create(ui_pnl_content);
+    apply_theme_list_panel(panel);
+    set_owned_user_data(panel, strdup("__wifi__"));
+
+    lv_obj_t *label = lv_label_create(panel);
+    apply_theme_option_item_label(&theme, label, lang.muxnetwork.wifi, 1);
+
+    lv_obj_t *status = lv_label_create(panel);
+    apply_theme_list_value(&theme, status, wifi_radio_enabled() ? lang.generic.enabled : lang.generic.disabled);
+
+    lv_obj_t *glyph = lv_img_create(panel);
+    apply_theme_list_glyph(&theme, glyph, mux_module, "wifi");
+
+    lv_group_add_obj(ui_group, label);
+    lv_group_add_obj(ui_group_value, status);
+    lv_group_add_obj(ui_group_glyph, glyph);
+    lv_group_add_obj(ui_group_panel, panel);
+
+    lv_obj_update_layout(ui_pnl_content);
+}
+
 static void populate_wired_connection(void) {
     char value[MAX_BUFFER_SIZE];
     if (!get_network_ipv4_address(value, sizeof(value)) || !*value) {
@@ -308,6 +343,24 @@ static void populate_profile_list(void) {
     free(entries);
 }
 
+static void toggle_wifi_radio(void) {
+    if (msgbox_active || hold_call) return;
+
+    lv_obj_t *panel = lv_group_get_focused(ui_group_panel);
+    if (!panel) return;
+
+    const char *name = lv_obj_get_user_data(panel);
+    if (!name || strcmp(name, "__wifi__") != 0) return;
+
+    const int enabled = wifi_radio_enabled();
+    const char *const argv[] = {"nmcli", "radio", "wifi", enabled ? "off" : "on", NULL};
+    run_exec(argv, A_SIZE(argv), 0, 1, NULL, NULL);
+    play_sound(snd_option);
+
+    lv_obj_t *val = lv_group_get_focused(ui_group_value);
+    if (val) lv_label_set_text(val, enabled ? lang.generic.disabled : lang.generic.enabled);
+}
+
 static void handle_a(void) {
     if (hold_call) return;
 
@@ -318,6 +371,11 @@ static void handle_a(void) {
 
     const char *profile_name = lv_obj_get_user_data(panel);
     if (!profile_name) return;
+
+    if (strcmp(profile_name, "__wifi__") == 0) {
+        toggle_wifi_radio();
+        return;
+    }
 
     play_sound(snd_confirm);
     write_text_to_file_atomic(CONF_CONFIG_PATH "network/profile_name", CHAR, profile_name);
@@ -375,6 +433,11 @@ static void toggle_focused_autoconnect(void) {
 
     const char *profile_name = lv_obj_get_user_data(panel);
     if (!profile_name) return;
+
+    if (strcmp(profile_name, "__wifi__") == 0) {
+        toggle_wifi_radio();
+        return;
+    }
 
     char profile_file[MAX_BUFFER_SIZE];
     snprintf(profile_file, sizeof(profile_file), STORAGE_NETWORK "/%s.ini", profile_name);
@@ -443,6 +506,9 @@ static void init_navigation_group(void) {
     reset_ui_groups();
 
     migrate_incompatible_profiles();
+
+    if (!wired_network()) populate_wifi_toggle();
+
     populate_profile_list();
 
     if (ui_count_static > 0) {

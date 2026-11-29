@@ -454,6 +454,18 @@ static int validate_service(void) {
     return 1;
 }
 
+static int openssh_sshd_available(void) {
+    if (file_exist("/usr/sbin/dropbear") || file_exist("/opt/muos/bin/aarch64/dropbearmulti")) return 0;
+    return file_exist("/usr/sbin/sshd") || file_exist("/usr/sbin/ssh");
+}
+
+static void apply_system_sshd(const int enabled) {
+    if (!openssh_sshd_available()) return;
+
+    const char *const args[] = {"systemctl", enabled ? "start" : "stop", "ssh.service", NULL};
+    run_exec(args, A_SIZE(args), 0, 1, NULL, NULL);
+}
+
 static int save_service(void) {
     if (!validate_service()) return 0;
 
@@ -511,6 +523,8 @@ static int save_service(void) {
 
     const char *args[] = {OPT_PATH "script/web/service.sh", "apply", key, NULL};
     run_exec(args, A_SIZE(args), 1, 0, NULL, NULL);
+
+    if (selected_service == web_service_sshd) apply_system_sshd(editing_enabled);
 
     refresh_config = 1;
     fields_modified = 0;

@@ -515,6 +515,19 @@ struct mux_lang {
         char bri_low[MAX_BUFFER_SIZE];
         char bri_medium[MAX_BUFFER_SIZE];
         char bri_high[MAX_BUFFER_SIZE];
+        char ledm_red[MAX_BUFFER_SIZE];
+        char ledm_green[MAX_BUFFER_SIZE];
+        char ledm_blue[MAX_BUFFER_SIZE];
+        char ledm_yellow[MAX_BUFFER_SIZE];
+        char ledm_cyan[MAX_BUFFER_SIZE];
+        char ledm_magenta[MAX_BUFFER_SIZE];
+        char ledm_rainbow[MAX_BUFFER_SIZE];
+        char ledm_scrolling[MAX_BUFFER_SIZE];
+        char ledm_breathing_red[MAX_BUFFER_SIZE];
+        char ledm_breathing_green[MAX_BUFFER_SIZE];
+        char ledm_breathing_blue[MAX_BUFFER_SIZE];
+        char ledm_breathing_rainbow[MAX_BUFFER_SIZE];
+        char ledm_breathing_cycle[MAX_BUFFER_SIZE];
         char freq_default[MAX_BUFFER_SIZE];
         struct {
             char fan_mode[MAX_BUFFER_SIZE];
@@ -2047,6 +2060,7 @@ struct mux_lang {
         char connected[MAX_BUFFER_SIZE];
         char autom[MAX_BUFFER_SIZE];
         char manual[MAX_BUFFER_SIZE];
+        char wifi[MAX_BUFFER_SIZE];
         char wired[MAX_BUFFER_SIZE];
         char wired_help[MAX_BUFFER_SIZE];
         char help[MAX_BUFFER_SIZE];

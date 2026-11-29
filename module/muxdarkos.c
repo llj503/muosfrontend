@@ -29,6 +29,9 @@ DARKOS_ELEMENTS
     "Breathing_Blue_Red", "Breathing_Green_Blue", "Breathing_Red_Green", "Breathing_Red_Green_Blue",                   \
     "Red_Green_Blue", "Blue_Red", "Blue", "Green_Blue", "Green", "Red_Green", "Red", "OFF"
 
+// mcu_led 控制器模式字节，顺序与 dArkOS 的 ledEffects 表一致
+static const char *led_mcu_mode_values[13] = {"3", "1", "2", "5", "4", "6", "7", "8", "19", "17", "18", "23", "24"};
+
 static mux_dialogue save_dlg;
 
 static lv_obj_t *ui_objects[ui_count_dynamic];
@@ -52,6 +55,10 @@ static char *reset_options[2];
 static char *power_led_options[3];
 static char *led_bri_options[3];
 static char *led_mode_options[18];
+static char *led_mcu_mode_options[13];
+static char **led_mode_active;
+static int led_mode_active_count;
+static int led_mcu_type;
 static char *core_options[4];
 static char *panel_options[101];
 static char *deadzone_options[181];
@@ -274,6 +281,29 @@ static void init_navigation_group(void) {
     static const char *led_modes[] = {DARKOS_LED_MODES};
     for (int i = 0; i < 18; i++) led_mode_options[i] = (char *) led_modes[i];
 
+    // /dev/spidev0.0 存在即 ws2812 灯带方案, 否则为 mcu_led 串口控制器
+    led_mcu_type = !file_exist("/dev/spidev0.0");
+    if (led_mcu_type) {
+        led_mcu_mode_options[0] = lang.muxdarkos.ledm_red;
+        led_mcu_mode_options[1] = lang.muxdarkos.ledm_green;
+        led_mcu_mode_options[2] = lang.muxdarkos.ledm_blue;
+        led_mcu_mode_options[3] = lang.muxdarkos.ledm_yellow;
+        led_mcu_mode_options[4] = lang.muxdarkos.ledm_cyan;
+        led_mcu_mode_options[5] = lang.muxdarkos.ledm_magenta;
+        led_mcu_mode_options[6] = lang.muxdarkos.ledm_rainbow;
+        led_mcu_mode_options[7] = lang.muxdarkos.ledm_scrolling;
+        led_mcu_mode_options[8] = lang.muxdarkos.ledm_breathing_red;
+        led_mcu_mode_options[9] = lang.muxdarkos.ledm_breathing_green;
+        led_mcu_mode_options[10] = lang.muxdarkos.ledm_breathing_blue;
+        led_mcu_mode_options[11] = lang.muxdarkos.ledm_breathing_rainbow;
+        led_mcu_mode_options[12] = lang.muxdarkos.ledm_breathing_cycle;
+        led_mode_active = led_mcu_mode_options;
+        led_mode_active_count = 13;
+    } else {
+        led_mode_active = led_mode_options;
+        led_mode_active_count = 18;
+    }
+
     cpu_freq_count = read_freq_list("/sys/devices/system/cpu/cpu0/cpufreq/scaling_available_frequencies",
                                     cpu_freqs, 32);
     gpu_freq_count = read_freq_list("/sys/class/devfreq/ff320000.gpu/available_frequencies", gpu_freqs, 32);
@@ -299,7 +329,8 @@ static void init_navigation_group(void) {
     INIT_OPTION_ITEM(-1, darkos, power_led, lang.muxdarkos.power_led, "powerled", power_led_options, 3);
     INIT_OPTION_ITEM(-1, darkos, batt_threshold, lang.muxdarkos.batt_threshold, "batt", batt_threshold_options, 20);
     INIT_OPTION_ITEM(-1, darkos, joy_led, lang.muxdarkos.joy_led, "joyled", switch_options, 2);
-    INIT_OPTION_ITEM(-1, darkos, joy_led_mode, lang.muxdarkos.joy_led_mode, "ledmode", led_mode_options, 18);
+    INIT_OPTION_ITEM(-1, darkos, joy_led_mode, lang.muxdarkos.joy_led_mode, "ledmode", led_mode_active,
+                     led_mode_active_count);
     INIT_OPTION_ITEM(-1, darkos, joy_led_bri, lang.muxdarkos.joy_led_bri, "ledbri", led_bri_options, 3);
 
     reset_ui_groups();
@@ -373,21 +404,39 @@ static void restore_darkos_options(void) {
     if (threshold > 19) threshold = 19;
     lv_dropdown_set_selected(ui_dro_batt_threshold_darkos, threshold);
 
-    char mode[32];
-    cfg_value_str(LED_CFG, "WS_MODE", mode, sizeof(mode), "Joystick");
     int mode_index = 0;
-    for (int i = 0; i < 18; i++) {
-        if (strcmp(mode, led_mode_options[i]) == 0) {
-            mode_index = i;
-            break;
-        }
-    }
+    int bri_index = 0;
 
-    char bri[16];
-    cfg_value_str(LED_CFG, "WS_BRI", bri, sizeof(bri), "HIGH");
-    int bri_index = 2;
-    if (strcmp(bri, "LOW") == 0) bri_index = 0;
-    else if (strcmp(bri, "MEDIUM") == 0) bri_index = 1;
+    if (led_mcu_type) {
+        char mode[16];
+        cfg_value_str(LED_CFG, "MODE", mode, sizeof(mode), "3");
+        for (int i = 0; i < led_mode_active_count; i++) {
+            if (strcmp(mode, led_mcu_mode_values[i]) == 0) {
+                mode_index = i;
+                break;
+            }
+        }
+
+        char bri[8];
+        cfg_value_str(LED_CFG, "BRI", bri, sizeof(bri), "0");
+        const int value = atoi(bri);
+        if (value >= 0 && value < 3) bri_index = value;
+    } else {
+        char mode[32];
+        cfg_value_str(LED_CFG, "WS_MODE", mode, sizeof(mode), "Joystick");
+        for (int i = 0; i < led_mode_active_count; i++) {
+            if (strcmp(mode, led_mode_options[i]) == 0) {
+                mode_index = i;
+                break;
+            }
+        }
+
+        char bri[16];
+        cfg_value_str(LED_CFG, "WS_BRI", bri, sizeof(bri), "HIGH");
+        bri_index = 2;
+        if (strcmp(bri, "LOW") == 0) bri_index = 0;
+        else if (strcmp(bri, "MEDIUM") == 0) bri_index = 1;
+    }
 
     lv_dropdown_set_selected(ui_dro_joy_led_darkos, cfg_value_int(LED_CFG, "ENABLED", 0) ? 1 : 0);
     lv_dropdown_set_selected(ui_dro_joy_led_mode_darkos, mode_index);
@@ -427,15 +476,23 @@ static void apply_fan(const int choice) {
 
 static void apply_joy_led(void) {
     char command[128];
+    const int mode_sel = (int) lv_dropdown_get_selected(ui_dro_joy_led_mode_darkos);
+    const int bri_sel = (int) lv_dropdown_get_selected(ui_dro_joy_led_bri_darkos);
 
-    snprintf(command, sizeof(command), "/usr/local/bin/ledctl mode %s",
-             led_mode_options[lv_dropdown_get_selected(ui_dro_joy_led_mode_darkos)]);
-    run_shell(command);
+    if (led_mcu_type) {
+        snprintf(command, sizeof(command), "/usr/local/bin/ledctl mode %s", led_mcu_mode_values[mode_sel]);
+        run_shell(command);
 
-    static const char *bri_values[3] = {"LOW", "MEDIUM", "HIGH"};
-    snprintf(command, sizeof(command), "/usr/local/bin/ledctl bri %s",
-             bri_values[lv_dropdown_get_selected(ui_dro_joy_led_bri_darkos)]);
-    run_shell(command);
+        snprintf(command, sizeof(command), "/usr/local/bin/ledctl bri %d", bri_sel);
+        run_shell(command);
+    } else {
+        snprintf(command, sizeof(command), "/usr/local/bin/ledctl mode %s", led_mode_options[mode_sel]);
+        run_shell(command);
+
+        static const char *bri_values[3] = {"LOW", "MEDIUM", "HIGH"};
+        snprintf(command, sizeof(command), "/usr/local/bin/ledctl bri %s", bri_values[bri_sel]);
+        run_shell(command);
+    }
 
     run_shell(lv_dropdown_get_selected(ui_dro_joy_led_darkos) ? "/usr/local/bin/ledctl on"
                                                                : "/usr/local/bin/ledctl off");
