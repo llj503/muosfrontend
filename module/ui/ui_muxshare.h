@@ -203,6 +203,7 @@
     BTDEV(forget, "forget")
 
 #define CONFIG_ELEMENTS                                                                                                \
+    CONFIG(darkos, "darkos")                                                                                           \
     CONFIG(general, "general")                                                                                         \
     CONFIG(custom, "custom")                                                                                           \
     CONFIG(connect, "connect")                                                                                         \
@@ -306,6 +307,26 @@
     DISTEMP(sunrise_time, "sunrisetime")                                                                               \
     DISTEMP(sunset_time, "sunsettime")                                                                                 \
     DISTEMP(temp, "temp")
+
+#define DARKOS_ELEMENTS                                                                                                \
+    DARKOS(fan_mode, "fan")                                                                                            \
+    DARKOS(cpu_max, "cpumax")                                                                                          \
+    DARKOS(gpu_max, "gpumax")                                                                                          \
+    DARKOS(dmc_max, "dmcmax")                                                                                          \
+    DARKOS(cpu_cores, "cpucores")                                                                                      \
+    DARKOS(panel_contrast, "contrast")                                                                                 \
+    DARKOS(panel_saturation, "saturation")                                                                             \
+    DARKOS(panel_hue, "hue")                                                                                           \
+    DARKOS(panel_reset, "panelreset")                                                                                  \
+    DARKOS(joy_deadzone, "deadzone")                                                                                   \
+    DARKOS(swap_ab, "swapab")                                                                                          \
+    DARKOS(swap_xy, "swapxy")                                                                                          \
+    DARKOS(linear_triggers, "lineartriggers")                                                                          \
+    DARKOS(power_led, "powerled")                                                                                      \
+    DARKOS(batt_threshold, "battthreshold")                                                                            \
+    DARKOS(joy_led, "joyled")                                                                                          \
+    DARKOS(joy_led_mode, "joyledmode")                                                                                 \
+    DARKOS(joy_led_bri, "joyledbri")
 
 #define FONT_ELEMENTS                                                                                                  \
     FONT(type, "type")                                                                                                 \

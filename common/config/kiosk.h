@@ -83,6 +83,7 @@ struct mux_kiosk {
         int16_t remap;
         int16_t passcode;
         int16_t temperature;
+        int16_t darkos;
     } setting;
 };
 

@@ -136,6 +136,7 @@ static void init_navigation_group(void) {
     static lv_obj_t *ui_objects_glyph[ui_count_dynamic];
     static lv_obj_t *ui_objects_panel[ui_count_dynamic];
 
+    INIT_STATIC_ITEM(-1, config, darkos, lang.muxconfig.darkos, "interface", 0);
     INIT_STATIC_ITEM(-1, config, general, lang.muxconfig.general, "general", 0);
     INIT_STATIC_ITEM(-1, config, custom, lang.muxconfig.custom, "custom", 0);
     INIT_STATIC_ITEM(-1, config, connect, lang.muxconfig.connect, "connect", 0);
@@ -189,6 +190,7 @@ static void handle_a(void) {
     } menu_entry;
 
     static const menu_entry entries[] = {
+        {"darkos", &kiosk.setting.darkos, NULL},
         {"tweakgen", &kiosk.setting.general, NULL},
         {"custom", &kiosk.config.customisation, NULL},
         {"connect", &kiosk.config.connectivity, connectivity_available},

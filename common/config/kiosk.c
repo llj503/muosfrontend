@@ -68,6 +68,7 @@ void load_kiosk(struct mux_kiosk *kiosk) {
     CFG_INT_FIELD(kiosk->setting.remap, CONF_KIOSK_PATH "setting/remap", 0);
     CFG_INT_FIELD(kiosk->setting.passcode, CONF_KIOSK_PATH "setting/passcode", 0);
     CFG_INT_FIELD(kiosk->setting.temperature, CONF_KIOSK_PATH "setting/temperature", 0);
+    CFG_INT_FIELD(kiosk->setting.darkos, CONF_KIOSK_PATH "setting/darkos", 0);
     CFG_INT_FIELD(kiosk->application.terminal, CONF_KIOSK_PATH "application/terminal", 0);
 }
 

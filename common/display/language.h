@@ -487,6 +487,60 @@ struct mux_lang {
     struct {
         char title[MAX_BUFFER_SIZE];
         char overview[MAX_BUFFER_SIZE];
+        char fan[MAX_BUFFER_SIZE];
+        char cpu_max[MAX_BUFFER_SIZE];
+        char gpu_max[MAX_BUFFER_SIZE];
+        char dmc_max[MAX_BUFFER_SIZE];
+        char cpu_cores[MAX_BUFFER_SIZE];
+        char contrast[MAX_BUFFER_SIZE];
+        char saturation[MAX_BUFFER_SIZE];
+        char hue[MAX_BUFFER_SIZE];
+        char panel_reset[MAX_BUFFER_SIZE];
+        char deadzone[MAX_BUFFER_SIZE];
+        char swap_ab[MAX_BUFFER_SIZE];
+        char swap_xy[MAX_BUFFER_SIZE];
+        char linear_triggers[MAX_BUFFER_SIZE];
+        char power_led[MAX_BUFFER_SIZE];
+        char batt_threshold[MAX_BUFFER_SIZE];
+        char joy_led[MAX_BUFFER_SIZE];
+        char joy_led_mode[MAX_BUFFER_SIZE];
+        char joy_led_bri[MAX_BUFFER_SIZE];
+        char fan_smart[MAX_BUFFER_SIZE];
+        char fan_off[MAX_BUFFER_SIZE];
+        char fan_low[MAX_BUFFER_SIZE];
+        char fan_medium[MAX_BUFFER_SIZE];
+        char fan_high[MAX_BUFFER_SIZE];
+        char led_red[MAX_BUFFER_SIZE];
+        char led_green[MAX_BUFFER_SIZE];
+        char bri_low[MAX_BUFFER_SIZE];
+        char bri_medium[MAX_BUFFER_SIZE];
+        char bri_high[MAX_BUFFER_SIZE];
+        char freq_default[MAX_BUFFER_SIZE];
+        struct {
+            char fan_mode[MAX_BUFFER_SIZE];
+            char cpu_max[MAX_BUFFER_SIZE];
+            char gpu_max[MAX_BUFFER_SIZE];
+            char dmc_max[MAX_BUFFER_SIZE];
+            char cpu_cores[MAX_BUFFER_SIZE];
+            char panel_contrast[MAX_BUFFER_SIZE];
+            char panel_saturation[MAX_BUFFER_SIZE];
+            char panel_hue[MAX_BUFFER_SIZE];
+            char panel_reset[MAX_BUFFER_SIZE];
+            char joy_deadzone[MAX_BUFFER_SIZE];
+            char swap_ab[MAX_BUFFER_SIZE];
+            char swap_xy[MAX_BUFFER_SIZE];
+            char linear_triggers[MAX_BUFFER_SIZE];
+            char power_led[MAX_BUFFER_SIZE];
+            char batt_threshold[MAX_BUFFER_SIZE];
+            char joy_led[MAX_BUFFER_SIZE];
+            char joy_led_mode[MAX_BUFFER_SIZE];
+            char joy_led_bri[MAX_BUFFER_SIZE];
+        } help;
+    } muxdarkos;
+
+    struct {
+        char title[MAX_BUFFER_SIZE];
+        char overview[MAX_BUFFER_SIZE];
         char help[MAX_BUFFER_SIZE];
         char none[MAX_BUFFER_SIZE];
     } muxcolfilter;
@@ -526,7 +580,9 @@ struct mux_lang {
             char interface[MAX_BUFFER_SIZE];
             char backup[MAX_BUFFER_SIZE];
             char core[MAX_BUFFER_SIZE];
+            char darkos[MAX_BUFFER_SIZE];
         } help;
+        char darkos[MAX_BUFFER_SIZE];
         char overview[MAX_BUFFER_SIZE];
     } muxconfig;
 

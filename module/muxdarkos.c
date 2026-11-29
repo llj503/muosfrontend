@@ -1,0 +1,772 @@
+#include <glob.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "muxshare.h"
+#include <common/ui/orientation.h>
+#include "ui/ui_muxdarkos.h"
+
+#define DARKOS(NAME, UDATA) 1,
+enum { ui_count_dynamic = E_SIZE(DARKOS_ELEMENTS) };
+#undef DARKOS
+
+#define DARKOS(NAME, UDATA) static int NAME##_original;
+DARKOS_ELEMENTS
+#undef DARKOS
+
+#define JOY_BASE_PLAY "/sys/devices/platform/play_joystick/"
+#define JOY_BASE_RK   "/sys/devices/platform/rk3562-joystick/"
+#define FAN_CFG       "/home/ark/.config/fan.cfg"
+#define LED_CFG       "/home/ark/.config/led.cfg"
+#define PWR_LED_GPIO  "/sys/devices/platform/power-leds/gpio"
+#define PANEL_PARAM   "/sys/module/rockchipdrm/parameters/bcs_"
+#define BAT_LED_RED   "/sys/class/leds/red/battery_threshold"
+#define BAT_LED_GREEN "/sys/class/leds/green/battery_threshold"
+
+#define DARKOS_LED_MODES                                                                                               \
+    "Joystick", "Scrolling", "Breathing", "Breathing_Red", "Breathing_Green", "Breathing_Blue",                        \
+    "Breathing_Blue_Red", "Breathing_Green_Blue", "Breathing_Red_Green", "Breathing_Red_Green_Blue",                   \
+    "Red_Green_Blue", "Blue_Red", "Blue", "Green_Blue", "Green", "Red_Green", "Red", "OFF"
+
+static mux_dialogue save_dlg;
+
+static lv_obj_t *ui_objects[ui_count_dynamic];
+static lv_obj_t *ui_objects_value[ui_count_dynamic];
+static lv_obj_t *ui_objects_glyph[ui_count_dynamic];
+static lv_obj_t *ui_objects_panel[ui_count_dynamic];
+
+static long long cpu_freqs[32];
+static int cpu_freq_count;
+static long long gpu_freqs[32];
+static int gpu_freq_count;
+static long long dmc_freqs[32];
+static int dmc_freq_count;
+
+static char *cpu_max_options[33];
+static char *gpu_max_options[33];
+static char *dmc_max_options[33];
+static char *fan_options[5];
+static char *switch_options[2];
+static char *reset_options[2];
+static char *power_led_options[3];
+static char *led_bri_options[3];
+static char *led_mode_options[18];
+static char *core_options[4];
+static char *panel_options[101];
+static char *deadzone_options[181];
+static char *batt_threshold_options[20];
+
+static char cpu_labels[32][32];
+static char gpu_labels[32][32];
+static char dmc_labels[32][32];
+static char panel_values[101][8];
+static char deadzone_values[181][8];
+static char batt_threshold_values[20][8];
+static char core_values[4][8];
+
+static const char *joy_base(void) {
+    static const char *base = NULL;
+    if (!base) base = file_exist(JOY_BASE_PLAY "adc_deadzone") ? JOY_BASE_PLAY : JOY_BASE_RK;
+    return base;
+}
+
+static int read_int_file(const char *path, const int fallback) {
+    FILE *fp = fopen(path, "r");
+    if (!fp) return fallback;
+
+    int value = fallback;
+    if (fscanf(fp, "%d", &value) != 1) value = fallback;
+    fclose(fp);
+    return value;
+}
+
+static int cfg_value_int(const char *path, const char *key, const int fallback) {
+    FILE *fp = fopen(path, "r");
+    if (!fp) return fallback;
+
+    const size_t key_len = strlen(key);
+    int value = fallback;
+
+    char line[128];
+    while (fgets(line, sizeof(line), fp)) {
+        if (strncmp(line, key, key_len) != 0 || line[key_len] != '=') continue;
+        value = (int) strtol(line + key_len + 1, NULL, 10);
+    }
+
+    fclose(fp);
+    return value;
+}
+
+static void cfg_value_str(const char *path, const char *key, char *out, const size_t out_size, const char *fallback) {
+    snprintf(out, out_size, "%s", fallback);
+
+    FILE *fp = fopen(path, "r");
+    if (!fp) return;
+
+    const size_t key_len = strlen(key);
+    char line[128];
+    while (fgets(line, sizeof(line), fp)) {
+        if (strncmp(line, key, key_len) != 0 || line[key_len] != '=') continue;
+        char *value = line + key_len + 1;
+        value[strcspn(value, "\r\n")] = '\0';
+        snprintf(out, out_size, "%s", value);
+    }
+
+    fclose(fp);
+}
+
+static int read_freq_list(const char *path, long long *values, const int max) {
+    FILE *fp = fopen(path, "r");
+    if (!fp) return 0;
+
+    int count = 0;
+    long long value;
+    while (count < max && fscanf(fp, "%lld", &value) == 1) {
+        if (value > 0) values[count++] = value;
+    }
+
+    fclose(fp);
+
+    for (int i = 1; i < count; i++) {
+        const long long current = values[i];
+        int j = i - 1;
+        while (j >= 0 && values[j] > current) {
+            values[j + 1] = values[j];
+            j--;
+        }
+        values[j + 1] = current;
+    }
+
+    return count;
+}
+
+static void build_freq_options(
+    char labels[][32], const long long *freqs, const int count, char **options, const char *default_label, const int mhz_div
+) {
+    options[0] = (char *) default_label;
+    for (int i = 0; i < count; i++) {
+        snprintf(labels[i], 32, "%lld MHz", freqs[i] / mhz_div);
+        options[i + 1] = labels[i];
+    }
+}
+
+static int freq_choice(const long long *freqs, const int count, const long long current) {
+    if (count <= 0) return 0;
+    if (current >= freqs[count - 1]) return 0;
+
+    for (int i = 0; i < count; i++) {
+        if (freqs[i] == current) return i + 1;
+    }
+
+    return 0;
+}
+
+static int config_freq_choice(const long long *freqs, const int count, const char *value) {
+    const long long parsed = strtoll(value ? value : "", NULL, 10);
+    if (parsed <= 0) return 0;
+    return freq_choice(freqs, count, parsed);
+}
+
+static void set_devfreq_limit(const char *pattern, const long long value) {
+    glob_t found = {0};
+    if (glob(pattern, 0, NULL, &found) != 0) {
+        globfree(&found);
+        return;
+    }
+
+    for (size_t i = 0; i < found.gl_pathc; i++) {
+        FILE *fp = fopen(found.gl_pathv[i], "w");
+        if (fp) {
+            fprintf(fp, "%lld", value);
+            fclose(fp);
+        }
+    }
+
+    globfree(&found);
+}
+
+static long long read_freq_max(const char *pattern) {
+    glob_t found = {0};
+    long long value = 0;
+
+    if (glob(pattern, 0, NULL, &found) == 0 && found.gl_pathc > 0) {
+        FILE *fp = fopen(found.gl_pathv[0], "r");
+        if (fp) {
+            if (fscanf(fp, "%lld", &value) != 1) value = 0;
+            fclose(fp);
+        }
+    }
+
+    globfree(&found);
+    return value;
+}
+
+static int current_power_led(void) {
+    char *buffer = read_all_char_from(PWR_LED_GPIO);
+    if (!buffer) return 2;
+
+    const int red = strstr(buffer, "red 1") != NULL;
+    const int green = strstr(buffer, "green 1") != NULL;
+    free(buffer);
+
+    if (red) return 0;
+    if (green) return 1;
+    return 2;
+}
+
+static int current_fan_mode(void) {
+    if (!file_exist(FAN_CFG)) return 0;
+
+    char text[32];
+    cfg_value_str(FAN_CFG, "MODE", text, sizeof(text), "smart");
+
+    if (strcmp(text, "off") == 0) return 1;
+    if (strcmp(text, "smart") == 0 || strcmp(text, "auto") == 0) return 0;
+
+    const int pwm = cfg_value_int(FAN_CFG, "PWM", 255);
+    if (pwm <= 120) return 2;
+    if (pwm <= 220) return 3;
+    return 4;
+}
+
+static void init_navigation_group(void) {
+    for (int i = 0; i < 101; i++) {
+        snprintf(panel_values[i], sizeof(panel_values[i]), "%d", i);
+        panel_options[i] = panel_values[i];
+    }
+
+    for (int i = 0; i < 181; i++) {
+        snprintf(deadzone_values[i], sizeof(deadzone_values[i]), "%d", i * 10);
+        deadzone_options[i] = deadzone_values[i];
+    }
+
+    for (int i = 0; i < 20; i++) {
+        snprintf(batt_threshold_values[i], sizeof(batt_threshold_values[i]), "%d%%", 5 + i * 5);
+        batt_threshold_options[i] = batt_threshold_values[i];
+    }
+
+    for (int i = 0; i < 4; i++) {
+        snprintf(core_values[i], sizeof(core_values[i]), "%d", i + 1);
+        core_options[i] = core_values[i];
+    }
+
+    fan_options[0] = lang.muxdarkos.fan_smart;
+    fan_options[1] = lang.muxdarkos.fan_off;
+    fan_options[2] = lang.muxdarkos.fan_low;
+    fan_options[3] = lang.muxdarkos.fan_medium;
+    fan_options[4] = lang.muxdarkos.fan_high;
+
+    switch_options[0] = lang.generic.disabled;
+    switch_options[1] = lang.generic.enabled;
+
+    reset_options[0] = lang.generic.disabled;
+    reset_options[1] = lang.muxdarkos.panel_reset;
+
+    power_led_options[0] = lang.muxdarkos.led_red;
+    power_led_options[1] = lang.muxdarkos.led_green;
+    power_led_options[2] = lang.generic.disabled;
+
+    led_bri_options[0] = lang.muxdarkos.bri_low;
+    led_bri_options[1] = lang.muxdarkos.bri_medium;
+    led_bri_options[2] = lang.muxdarkos.bri_high;
+
+    static const char *led_modes[] = {DARKOS_LED_MODES};
+    for (int i = 0; i < 18; i++) led_mode_options[i] = (char *) led_modes[i];
+
+    cpu_freq_count = read_freq_list("/sys/devices/system/cpu/cpu0/cpufreq/scaling_available_frequencies",
+                                    cpu_freqs, 32);
+    gpu_freq_count = read_freq_list("/sys/class/devfreq/ff320000.gpu/available_frequencies", gpu_freqs, 32);
+    dmc_freq_count = read_freq_list("/sys/class/devfreq/dmc/available_frequencies", dmc_freqs, 32);
+
+    build_freq_options(cpu_labels, cpu_freqs, cpu_freq_count, cpu_max_options, lang.muxdarkos.freq_default, 1000);
+    build_freq_options(gpu_labels, gpu_freqs, gpu_freq_count, gpu_max_options, lang.muxdarkos.freq_default, 1000000);
+    build_freq_options(dmc_labels, dmc_freqs, dmc_freq_count, dmc_max_options, lang.muxdarkos.freq_default, 1000000);
+
+    INIT_OPTION_ITEM(-1, darkos, fan_mode, lang.muxdarkos.fan, "fan", fan_options, 5);
+    INIT_OPTION_ITEM(-1, darkos, cpu_max, lang.muxdarkos.cpu_max, "cpu", cpu_max_options, cpu_freq_count + 1);
+    INIT_OPTION_ITEM(-1, darkos, gpu_max, lang.muxdarkos.gpu_max, "gpu", gpu_max_options, gpu_freq_count + 1);
+    INIT_OPTION_ITEM(-1, darkos, dmc_max, lang.muxdarkos.dmc_max, "dmc", dmc_max_options, dmc_freq_count + 1);
+    INIT_OPTION_ITEM(-1, darkos, cpu_cores, lang.muxdarkos.cpu_cores, "cores", core_options, 4);
+    INIT_OPTION_ITEM(-1, darkos, panel_contrast, lang.muxdarkos.contrast, "contrast", panel_options, 101);
+    INIT_OPTION_ITEM(-1, darkos, panel_saturation, lang.muxdarkos.saturation, "saturation", panel_options, 101);
+    INIT_OPTION_ITEM(-1, darkos, panel_hue, lang.muxdarkos.hue, "hue", panel_options, 101);
+    INIT_OPTION_ITEM(-1, darkos, panel_reset, lang.muxdarkos.panel_reset, "reset", reset_options, 2);
+    INIT_OPTION_ITEM(-1, darkos, joy_deadzone, lang.muxdarkos.deadzone, "deadzone", deadzone_options, 181);
+    INIT_OPTION_ITEM(-1, darkos, swap_ab, lang.muxdarkos.swap_ab, "swapab", switch_options, 2);
+    INIT_OPTION_ITEM(-1, darkos, swap_xy, lang.muxdarkos.swap_xy, "swapxy", switch_options, 2);
+    INIT_OPTION_ITEM(-1, darkos, linear_triggers, lang.muxdarkos.linear_triggers, "trigger", switch_options, 2);
+    INIT_OPTION_ITEM(-1, darkos, power_led, lang.muxdarkos.power_led, "powerled", power_led_options, 3);
+    INIT_OPTION_ITEM(-1, darkos, batt_threshold, lang.muxdarkos.batt_threshold, "batt", batt_threshold_options, 20);
+    INIT_OPTION_ITEM(-1, darkos, joy_led, lang.muxdarkos.joy_led, "joyled", switch_options, 2);
+    INIT_OPTION_ITEM(-1, darkos, joy_led_mode, lang.muxdarkos.joy_led_mode, "ledmode", led_mode_options, 18);
+    INIT_OPTION_ITEM(-1, darkos, joy_led_bri, lang.muxdarkos.joy_led_bri, "ledbri", led_bri_options, 3);
+
+    reset_ui_groups();
+    add_ui_groups(ui_objects, ui_objects_value, ui_objects_glyph, ui_objects_panel, 0);
+
+    if (!file_exist("/sys/devices/platform/pwm-fan")) HIDE_OPTION_ITEM(darkos, fan_mode);
+    if (cpu_freq_count <= 0) HIDE_OPTION_ITEM(darkos, cpu_max);
+    if (!file_exist("/sys/devices/system/cpu/cpu1/online")) HIDE_OPTION_ITEM(darkos, cpu_cores);
+    if (gpu_freq_count <= 0) HIDE_OPTION_ITEM(darkos, gpu_max);
+    if (dmc_freq_count <= 0) HIDE_OPTION_ITEM(darkos, dmc_max);
+    if (!file_exist(PANEL_PARAM "contrast")) {
+        HIDE_OPTION_ITEM(darkos, panel_contrast);
+        HIDE_OPTION_ITEM(darkos, panel_saturation);
+        HIDE_OPTION_ITEM(darkos, panel_hue);
+        HIDE_OPTION_ITEM(darkos, panel_reset);
+    }
+    if (!file_exist(JOY_BASE_PLAY "adc_deadzone") && !file_exist(JOY_BASE_RK "adc_deadzone")) {
+        HIDE_OPTION_ITEM(darkos, joy_deadzone);
+        HIDE_OPTION_ITEM(darkos, swap_ab);
+        HIDE_OPTION_ITEM(darkos, swap_xy);
+        HIDE_OPTION_ITEM(darkos, linear_triggers);
+    }
+    if (!file_exist(PWR_LED_GPIO)) HIDE_OPTION_ITEM(darkos, power_led);
+    if (!file_exist(BAT_LED_RED)) HIDE_OPTION_ITEM(darkos, batt_threshold);
+    if (!file_exist("/usr/local/bin/ledctl")) {
+        HIDE_OPTION_ITEM(darkos, joy_led);
+        HIDE_OPTION_ITEM(darkos, joy_led_mode);
+        HIDE_OPTION_ITEM(darkos, joy_led_bri);
+    }
+}
+
+static void restore_darkos_options(void) {
+    lv_dropdown_set_selected(ui_dro_fan_mode_darkos, current_fan_mode());
+
+    lv_dropdown_set_selected(ui_dro_cpu_max_darkos, config_freq_choice(cpu_freqs, cpu_freq_count, config.danger.cpu_max));
+    lv_dropdown_set_selected(ui_dro_gpu_max_darkos, config_freq_choice(gpu_freqs, gpu_freq_count, config.danger.gpu_max));
+
+    const long long dmc_max = read_freq_max("/sys/class/devfreq/*dmc*/max_freq");
+    lv_dropdown_set_selected(ui_dro_dmc_max_darkos, freq_choice(dmc_freqs, dmc_freq_count, dmc_max));
+
+    int cores = config.danger.online_cores;
+    if (cores < 1 || cores > device.cpu.cores) cores = device.cpu.cores;
+    lv_dropdown_set_selected(ui_dro_cpu_cores_darkos, cores - 1);
+
+    lv_dropdown_set_selected(ui_dro_panel_contrast_darkos, read_int_file(PANEL_PARAM "contrast", 50));
+    lv_dropdown_set_selected(ui_dro_panel_saturation_darkos, read_int_file(PANEL_PARAM "saturation", 50));
+    lv_dropdown_set_selected(ui_dro_panel_hue_darkos, read_int_file(PANEL_PARAM "hue", 50));
+    lv_dropdown_set_selected(ui_dro_panel_reset_darkos, 0);
+
+    char joy_path[128];
+
+    snprintf(joy_path, sizeof(joy_path), "%sadc_deadzone", joy_base());
+    int deadzone = read_int_file(joy_path, 0);
+    if (deadzone < 0) deadzone = 0;
+    if (deadzone > 1800) deadzone = 1800;
+    lv_dropdown_set_selected(ui_dro_joy_deadzone_darkos, (deadzone + 5) / 10);
+
+    snprintf(joy_path, sizeof(joy_path), "%sswap_ab", joy_base());
+    lv_dropdown_set_selected(ui_dro_swap_ab_darkos, read_int_file(joy_path, 0) ? 1 : 0);
+
+    snprintf(joy_path, sizeof(joy_path), "%sswap_xy", joy_base());
+    lv_dropdown_set_selected(ui_dro_swap_xy_darkos, read_int_file(joy_path, 0) ? 1 : 0);
+
+    snprintf(joy_path, sizeof(joy_path), "%slinear_triggers", joy_base());
+    lv_dropdown_set_selected(ui_dro_linear_triggers_darkos, read_int_file(joy_path, 1) ? 1 : 0);
+
+    lv_dropdown_set_selected(ui_dro_power_led_darkos, current_power_led());
+
+    int threshold = (read_int_file(BAT_LED_RED, 20) - 5) / 5;
+    if (threshold < 0) threshold = 0;
+    if (threshold > 19) threshold = 19;
+    lv_dropdown_set_selected(ui_dro_batt_threshold_darkos, threshold);
+
+    char mode[32];
+    cfg_value_str(LED_CFG, "WS_MODE", mode, sizeof(mode), "Joystick");
+    int mode_index = 0;
+    for (int i = 0; i < 18; i++) {
+        if (strcmp(mode, led_mode_options[i]) == 0) {
+            mode_index = i;
+            break;
+        }
+    }
+
+    char bri[16];
+    cfg_value_str(LED_CFG, "WS_BRI", bri, sizeof(bri), "HIGH");
+    int bri_index = 2;
+    if (strcmp(bri, "LOW") == 0) bri_index = 0;
+    else if (strcmp(bri, "MEDIUM") == 0) bri_index = 1;
+
+    lv_dropdown_set_selected(ui_dro_joy_led_darkos, cfg_value_int(LED_CFG, "ENABLED", 0) ? 1 : 0);
+    lv_dropdown_set_selected(ui_dro_joy_led_mode_darkos, mode_index);
+    lv_dropdown_set_selected(ui_dro_joy_led_bri_darkos, bri_index);
+}
+
+static void init_dropdown_settings(void) {
+#define DARKOS(NAME, UDATA) NAME##_original = (int) lv_dropdown_get_selected(ui_dro_##NAME##_darkos);
+    DARKOS_ELEMENTS
+#undef DARKOS
+}
+
+static int any_darkos_modified(void) {
+#define DARKOS(NAME, UDATA)                                                                                            \
+    if ((int) lv_dropdown_get_selected(ui_dro_##NAME##_darkos) != NAME##_original) return 1;
+    DARKOS_ELEMENTS
+#undef DARKOS
+    return 0;
+}
+
+static void run_shell(const char *command) {
+    const char *args[] = {"/bin/sh", "-c", command, NULL};
+    run_exec(args, 3, 1, 0, NULL, NULL);
+}
+
+static void apply_fan(const int choice) {
+    char command[64];
+    switch (choice) {
+        case 0: snprintf(command, sizeof(command), "/usr/local/bin/fanctl smart"); break;
+        case 1: snprintf(command, sizeof(command), "/usr/local/bin/fanctl off"); break;
+        case 2: snprintf(command, sizeof(command), "/usr/local/bin/fanctl set 100"); break;
+        case 3: snprintf(command, sizeof(command), "/usr/local/bin/fanctl set 200"); break;
+        default: snprintf(command, sizeof(command), "/usr/local/bin/fanctl set 255"); break;
+    }
+    run_shell(command);
+}
+
+static void apply_joy_led(void) {
+    char command[128];
+
+    snprintf(command, sizeof(command), "/usr/local/bin/ledctl mode %s",
+             led_mode_options[lv_dropdown_get_selected(ui_dro_joy_led_mode_darkos)]);
+    run_shell(command);
+
+    static const char *bri_values[3] = {"LOW", "MEDIUM", "HIGH"};
+    snprintf(command, sizeof(command), "/usr/local/bin/ledctl bri %s",
+             bri_values[lv_dropdown_get_selected(ui_dro_joy_led_bri_darkos)]);
+    run_shell(command);
+
+    run_shell(lv_dropdown_get_selected(ui_dro_joy_led_darkos) ? "/usr/local/bin/ledctl on"
+                                                               : "/usr/local/bin/ledctl off");
+}
+
+static void save_darkos_options(void) {
+    int danger_changed = 0;
+
+    if (fan_mode_original != (int) lv_dropdown_get_selected(ui_dro_fan_mode_darkos)) {
+        apply_fan((int) lv_dropdown_get_selected(ui_dro_fan_mode_darkos));
+    }
+
+    const int cpu_sel = (int) lv_dropdown_get_selected(ui_dro_cpu_max_darkos);
+    if (cpu_max_original != cpu_sel && cpu_freq_count > 0) {
+        char value[32] = "0";
+        if (cpu_sel > 0) snprintf(value, sizeof(value), "%lld", cpu_freqs[cpu_sel - 1]);
+        write_text_to_file_atomic(CONF_CONFIG_PATH "danger/cpu_max", CHAR, value);
+        danger_changed = 1;
+    }
+
+    const int gpu_sel = (int) lv_dropdown_get_selected(ui_dro_gpu_max_darkos);
+    if (gpu_max_original != gpu_sel && gpu_freq_count > 0) {
+        char value[32] = "0";
+        if (gpu_sel > 0) snprintf(value, sizeof(value), "%lld", gpu_freqs[gpu_sel - 1]);
+        write_text_to_file_atomic(CONF_CONFIG_PATH "danger/gpu_max", CHAR, value);
+        danger_changed = 1;
+    }
+
+    const int dmc_sel = (int) lv_dropdown_get_selected(ui_dro_dmc_max_darkos);
+    if (dmc_max_original != dmc_sel && dmc_freq_count > 0) {
+        set_devfreq_limit("/sys/class/devfreq/*dmc*/max_freq",
+                          dmc_sel == 0 ? dmc_freqs[dmc_freq_count - 1] : dmc_freqs[dmc_sel - 1]);
+    }
+
+    const int cores_sel = (int) lv_dropdown_get_selected(ui_dro_cpu_cores_darkos);
+    if (cpu_cores_original != cores_sel) {
+        const int cores = cores_sel + 1;
+        write_text_to_file_atomic(
+            CONF_CONFIG_PATH "danger/online_cores", INT, cores >= device.cpu.cores ? 0 : cores
+        );
+        danger_changed = 1;
+    }
+
+    if (panel_contrast_original != (int) lv_dropdown_get_selected(ui_dro_panel_contrast_darkos)) {
+        char command[96];
+        snprintf(command, sizeof(command), "/usr/local/bin/panel_set.sh set_contrast %d",
+                 (int) lv_dropdown_get_selected(ui_dro_panel_contrast_darkos));
+        run_shell(command);
+    }
+
+    if (panel_saturation_original != (int) lv_dropdown_get_selected(ui_dro_panel_saturation_darkos)) {
+        char command[96];
+        snprintf(command, sizeof(command), "/usr/local/bin/panel_set.sh set_saturation %d",
+                 (int) lv_dropdown_get_selected(ui_dro_panel_saturation_darkos));
+        run_shell(command);
+    }
+
+    if (panel_hue_original != (int) lv_dropdown_get_selected(ui_dro_panel_hue_darkos)) {
+        char command[96];
+        snprintf(command, sizeof(command), "/usr/local/bin/panel_set.sh set_hue %d",
+                 (int) lv_dropdown_get_selected(ui_dro_panel_hue_darkos));
+        run_shell(command);
+    }
+
+    if ((int) lv_dropdown_get_selected(ui_dro_panel_reset_darkos) == 1) {
+        run_shell("/usr/local/bin/panel_set.sh reset");
+        lv_dropdown_set_selected(ui_dro_panel_reset_darkos, 0);
+        panel_reset_original = 0;
+    }
+
+    if (joy_deadzone_original != (int) lv_dropdown_get_selected(ui_dro_joy_deadzone_darkos)) {
+        char path[128];
+        snprintf(path, sizeof(path), "%sadc_deadzone", joy_base());
+        write_text_to_file(path, "w", INT, (int) lv_dropdown_get_selected(ui_dro_joy_deadzone_darkos) * 10);
+    }
+
+    if (swap_ab_original != (int) lv_dropdown_get_selected(ui_dro_swap_ab_darkos)) {
+        char path[128];
+        snprintf(path, sizeof(path), "%sswap_ab", joy_base());
+        write_text_to_file(path, "w", INT, (int) lv_dropdown_get_selected(ui_dro_swap_ab_darkos));
+    }
+
+    if (swap_xy_original != (int) lv_dropdown_get_selected(ui_dro_swap_xy_darkos)) {
+        char path[128];
+        snprintf(path, sizeof(path), "%sswap_xy", joy_base());
+        write_text_to_file(path, "w", INT, (int) lv_dropdown_get_selected(ui_dro_swap_xy_darkos));
+    }
+
+    if (linear_triggers_original != (int) lv_dropdown_get_selected(ui_dro_linear_triggers_darkos)) {
+        char path[128];
+        snprintf(path, sizeof(path), "%slinear_triggers", joy_base());
+        write_text_to_file(path, "w", INT, (int) lv_dropdown_get_selected(ui_dro_linear_triggers_darkos));
+    }
+
+    if (power_led_original != (int) lv_dropdown_get_selected(ui_dro_power_led_darkos)) {
+        const int sel = (int) lv_dropdown_get_selected(ui_dro_power_led_darkos);
+        char command[160];
+        snprintf(command, sizeof(command), "printf 'red %d\\ngreen %d\\n' > %s", sel == 0, sel == 1, PWR_LED_GPIO);
+        run_shell(command);
+    }
+
+    if (batt_threshold_original != (int) lv_dropdown_get_selected(ui_dro_batt_threshold_darkos)) {
+        const int value = 5 + (int) lv_dropdown_get_selected(ui_dro_batt_threshold_darkos) * 5;
+        if (file_exist(BAT_LED_RED)) write_text_to_file(BAT_LED_RED, "w", INT, value);
+        if (file_exist(BAT_LED_GREEN)) write_text_to_file(BAT_LED_GREEN, "w", INT, value);
+    }
+
+    if (joy_led_original != (int) lv_dropdown_get_selected(ui_dro_joy_led_darkos)
+        || joy_led_mode_original != (int) lv_dropdown_get_selected(ui_dro_joy_led_mode_darkos)
+        || joy_led_bri_original != (int) lv_dropdown_get_selected(ui_dro_joy_led_bri_darkos)) {
+        apply_joy_led();
+    }
+
+    if (danger_changed) run_tweak_script(lang.generic.saving);
+}
+
+static void handle_option_prev(void) {
+    if (dialogue_active(&save_dlg)) {
+        if (swap_axis) {
+            dialogue_navigate(&save_dlg, &theme, -1);
+            play_sound(snd_navigate);
+        }
+        return;
+    }
+
+    if (msgbox_active) return;
+
+    move_option(lv_group_get_focused(ui_group_value), -1);
+}
+
+static void handle_option_next(void) {
+    if (dialogue_active(&save_dlg)) {
+        if (swap_axis) {
+            dialogue_navigate(&save_dlg, &theme, +1);
+            play_sound(snd_navigate);
+        }
+        return;
+    }
+
+    if (msgbox_active) return;
+
+    move_option(lv_group_get_focused(ui_group_value), +1);
+}
+
+static void handle_dpad_up(void) {
+    if (dialogue_active(&save_dlg)) {
+        if (!swap_axis) {
+            dialogue_navigate(&save_dlg, &theme, -1);
+            play_sound(snd_navigate);
+        }
+        return;
+    }
+
+    handle_list_nav_up();
+}
+
+static void handle_dpad_down(void) {
+    if (dialogue_active(&save_dlg)) {
+        if (!swap_axis) {
+            dialogue_navigate(&save_dlg, &theme, +1);
+            play_sound(snd_navigate);
+        }
+        return;
+    }
+
+    handle_list_nav_down();
+}
+
+static void handle_dpad_up_hold(void) {
+    if (dialogue_active(&save_dlg)) {
+        dialogue_handle_dpad_hold(&save_dlg, &theme, -1, !swap_axis);
+        return;
+    }
+
+    handle_list_nav_up_hold();
+}
+
+static void handle_dpad_down_hold(void) {
+    if (dialogue_active(&save_dlg)) {
+        dialogue_handle_dpad_hold(&save_dlg, &theme, +1, !swap_axis);
+        return;
+    }
+
+    handle_list_nav_down_hold();
+}
+
+static void show_help(void) {
+    const struct help_msg help_messages[] = {
+#define DARKOS(NAME, UDATA) {UDATA, lang.muxdarkos.help.NAME},
+        DARKOS_ELEMENTS
+#undef DARKOS
+    };
+
+    gen_help(current_item_index, help_messages, A_SIZE(help_messages), ui_group, items);
+}
+
+static void handle_a(void) {
+    if (dialogue_active(&save_dlg)) {
+        const mux_unsaved_opt opt = (mux_unsaved_opt) save_dlg.selected;
+
+        dialogue_mark_silent(&save_dlg);
+        dialogue_dismiss(&save_dlg);
+
+        if (opt == mux_unsaved_save) save_darkos_options();
+
+        play_sound(opt == mux_unsaved_save ? snd_confirm : snd_back);
+        write_text_to_file(MUOS_PDI_LOAD, "w", CHAR, "darkos");
+
+        mux_input_stop();
+        return;
+    }
+
+    if (msgbox_active || hold_call) return;
+
+    handle_option_next();
+}
+
+static void handle_b(void) {
+    if (hold_call) return;
+
+    if (dialogue_active(&save_dlg)) {
+        dialogue_mark_cancelled(&save_dlg);
+        dialogue_dismiss(&save_dlg);
+        return;
+    }
+
+    if (msgbox_active) {
+        handle_msgbox_dismiss();
+        return;
+    }
+
+    if (any_darkos_modified()) {
+        dialogue_open(&save_dlg, &theme);
+        return;
+    }
+
+    play_sound(snd_back);
+    write_text_to_file(MUOS_PDI_LOAD, "w", CHAR, "darkos");
+
+    mux_input_stop();
+}
+
+static void handle_help(void) {
+    if (msgbox_active || progress_onscreen != -1 || !ui_count_static || hold_call || dialogue_active(&save_dlg)) return;
+
+    play_sound(snd_info_open);
+    show_help();
+}
+
+static void handle_x(void) {
+    orientation_handle_skip();
+}
+
+static void init_elements(void) {
+    header_and_footer_setup();
+
+    setup_nav((struct nav_bar[]) {{ui_lbl_nav_lr_glyph, "", 0},
+                                  {ui_lbl_nav_lr, lang.generic.change, 0},
+                                  {ui_lbl_nav_a_glyph, "", 0},
+                                  {ui_lbl_nav_a, lang.generic.change, 0},
+                                  {ui_lbl_nav_b_glyph, "", 0},
+                                  {ui_lbl_nav_b, lang.generic.back, 0},
+                                  {NULL, NULL, 0}});
+
+#define DARKOS(NAME, UDATA) lv_obj_set_user_data(ui_lbl_##NAME##_darkos, UDATA);
+    DARKOS_ELEMENTS
+#undef DARKOS
+
+    overlay_display();
+}
+
+int muxdarkos_main(void) {
+    init_module(__func__);
+    init_theme(1, 0);
+
+    init_ui_common_screen(&theme, &device, &lang, lang.muxdarkos.title);
+    init_muxdarkos(ui_pnl_content);
+
+    lv_obj_set_user_data(ui_screen, mux_module);
+    lv_label_set_text(ui_lbl_datetime, get_datetime());
+
+    load_wallpaper(ui_screen, NULL, ui_img_wall, wall_general);
+
+    init_fonts();
+    init_navigation_group();
+    init_elements();
+
+    restore_darkos_options();
+    init_dropdown_settings();
+
+    dialogue_init_unsaved(
+        &save_dlg, &theme, ui_screen, lang.generic.unsaved, NULL, lang.generic.save, lang.generic.discard,
+        lang.generic.select, lang.generic.cancel
+    );
+
+    init_timer(ui_gen_refresh_task, NULL);
+    gen_step_movement(0, +1, 2, 0, 0);
+
+    mux_input_options input_opts = {
+        .swap_axis = theme.misc.navigation_type == 1,
+        .press_handler =
+            {
+                [mux_input_a] = handle_a,
+                [mux_input_b] = handle_b,
+                [mux_input_x] = handle_x,
+                [mux_input_dpad_left] = handle_option_prev,
+                [mux_input_dpad_right] = handle_option_next,
+                [mux_input_dpad_up] = handle_dpad_up,
+                [mux_input_dpad_down] = handle_dpad_down,
+                [mux_input_l1] = handle_list_nav_page_up,
+                [mux_input_r1] = handle_list_nav_page_down,
+            },
+        .release_handler =
+            {
+                [mux_input_menu] = handle_help,
+            },
+        .hold_handler = {
+            [mux_input_dpad_left] = handle_option_prev,
+            [mux_input_dpad_right] = handle_option_next,
+            [mux_input_dpad_up] = handle_dpad_up_hold,
+            [mux_input_dpad_down] = handle_dpad_down_hold,
+            [mux_input_l1] = handle_list_nav_page_up,
+            [mux_input_r1] = handle_list_nav_page_down,
+        }
+    };
+
+    list_nav_set_callbacks(list_nav_cb_prev_nowrap, list_nav_cb_next_nowrap);
+    init_input(&input_opts, 1);
+    orientation_introduce(mux_module, lang.muxdarkos.title, lang.muxdarkos.overview);
+
+    mux_input_task(&input_opts);
+
+    return 0;
+}

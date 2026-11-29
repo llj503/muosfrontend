@@ -607,6 +607,7 @@ static const module_entry modules[] = {
     {"info", "launcher", "muxinfo", muxinfo_main, NULL},
     {"archive", "app", "muxarchive", muxarchive_main, NULL},
     {"tweakgen", "config", "muxtweakgen", muxtweakgen_main, NULL},
+    {"darkos", "config", "muxdarkos", muxdarkos_main, NULL},
     {"distemp", "tweakgen", "muxdistemp", muxdistemp_main, NULL},
     {"connect", "config", "muxconnect", muxconnect_main, NULL},
     {"profile", "config", "muxprofile", muxprofile_main, NULL},

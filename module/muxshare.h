@@ -302,6 +302,8 @@ int muxcustom_main(void);
 
 int muxdanger_main(void);
 
+int muxdarkos_main(void);
+
 int muxdetail_main(void);
 
 int muxdevice_main(void);
