@@ -2061,6 +2061,7 @@ struct mux_lang {
         char autom[MAX_BUFFER_SIZE];
         char manual[MAX_BUFFER_SIZE];
         char wifi[MAX_BUFFER_SIZE];
+        char ip_address[MAX_BUFFER_SIZE];
         char wired[MAX_BUFFER_SIZE];
         char wired_help[MAX_BUFFER_SIZE];
         char help[MAX_BUFFER_SIZE];

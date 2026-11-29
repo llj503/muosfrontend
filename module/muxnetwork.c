@@ -221,6 +221,35 @@ static void populate_wifi_toggle(void) {
     lv_obj_update_layout(ui_pnl_content);
 }
 
+static void populate_current_ip(void) {
+    char ip[64];
+    if (!get_network_ipv4_address(ip, sizeof(ip)) || !*ip) {
+        snprintf(ip, sizeof(ip), "%s", lang.generic.not_connected);
+    }
+
+    ui_count_static++;
+
+    lv_obj_t *panel = lv_obj_create(ui_pnl_content);
+    apply_theme_list_panel(panel);
+    set_owned_user_data(panel, strdup("__ip__"));
+
+    lv_obj_t *label = lv_label_create(panel);
+    apply_theme_option_item_label(&theme, label, lang.muxnetwork.ip_address, 1);
+
+    lv_obj_t *status = lv_label_create(panel);
+    apply_theme_list_value(&theme, status, ip);
+
+    lv_obj_t *glyph = lv_img_create(panel);
+    apply_theme_list_glyph(&theme, glyph, mux_module, "ethernet");
+
+    lv_group_add_obj(ui_group, label);
+    lv_group_add_obj(ui_group_value, status);
+    lv_group_add_obj(ui_group_glyph, glyph);
+    lv_group_add_obj(ui_group_panel, panel);
+
+    lv_obj_update_layout(ui_pnl_content);
+}
+
 static void populate_wired_connection(void) {
     char value[MAX_BUFFER_SIZE];
     if (!get_network_ipv4_address(value, sizeof(value)) || !*value) {
@@ -372,6 +401,8 @@ static void handle_a(void) {
     const char *profile_name = lv_obj_get_user_data(panel);
     if (!profile_name) return;
 
+    if (strcmp(profile_name, "__ip__") == 0) return;
+
     if (strcmp(profile_name, "__wifi__") == 0) {
         toggle_wifi_radio();
         return;
@@ -433,6 +464,8 @@ static void toggle_focused_autoconnect(void) {
 
     const char *profile_name = lv_obj_get_user_data(panel);
     if (!profile_name) return;
+
+    if (strcmp(profile_name, "__ip__") == 0) return;
 
     if (strcmp(profile_name, "__wifi__") == 0) {
         toggle_wifi_radio();
@@ -507,7 +540,10 @@ static void init_navigation_group(void) {
 
     migrate_incompatible_profiles();
 
-    if (!wired_network()) populate_wifi_toggle();
+    if (!wired_network()) {
+        populate_wifi_toggle();
+        populate_current_ip();
+    }
 
     populate_profile_list();
 
